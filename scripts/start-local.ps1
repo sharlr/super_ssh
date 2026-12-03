@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-Set-Location $PSScriptRoot
+Set-Location (Split-Path -Parent $PSScriptRoot)
 
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
   throw "Docker CLI not found. Start Docker Desktop and ensure its CLI is available."
@@ -8,9 +8,17 @@ docker info | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Docker Desktop is not running." }
 
 if (-not (Test-Path ".env")) {
-  $password = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
-  $vault = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-  $signing = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+  $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+  $passwordBytes = New-Object byte[] 24
+  $vaultBytes = New-Object byte[] 32
+  $signingBytes = New-Object byte[] 32
+  $rng.GetBytes($passwordBytes)
+  $rng.GetBytes($vaultBytes)
+  $rng.GetBytes($signingBytes)
+  $password = -join ($passwordBytes | ForEach-Object { $_.ToString("x2") })
+  $vault = [Convert]::ToBase64String($vaultBytes)
+  $signing = -join ($signingBytes | ForEach-Object { $_.ToString("x2") })
+  $rng.Dispose()
   @"
 POSTGRES_DB=sshcloud
 POSTGRES_USER=sshcloud
@@ -18,7 +26,7 @@ POSTGRES_PASSWORD=$password
 SESSION_SIGNING_SECRET=$signing
 VAULT_MASTER_KEY=$vault
 "@ | Set-Content -Encoding ascii ".env"
-  Write-Host "Created a local .env with generated secrets. Keep it private and do not commit it." -ForegroundColor Green
+  Write-Host "Created a local .env with cryptographically generated development secrets. Keep it private and do not commit it." -ForegroundColor Green
 }
 
 # Check only the four ports dedicated to this application; do not stop or modify other containers.
