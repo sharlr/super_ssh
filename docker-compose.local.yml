@@ -1,0 +1,79 @@
+name: ssh-cloud-manager-local
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-sshcloud}
+      POSTGRES_USER: ${POSTGRES_USER:-sshcloud}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:15439:5432"
+    volumes:
+      - sshcloud_local_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sshcloud} -d ${POSTGRES_DB:-sshcloud}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [sshcloud_local_net]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:16389:6379"
+    volumes:
+      - sshcloud_local_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    networks: [sshcloud_local_net]
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+    restart: unless-stopped
+    working_dir: /workspace
+    command: sh -c "pnpm --filter @sshcloud/api db:generate && pnpm --filter @sshcloud/api exec prisma db push && pnpm --filter @sshcloud/api dev"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-sshcloud}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-sshcloud}?schema=public
+      API_PORT: 4000
+      WEB_ORIGIN: http://localhost:18081
+      SESSION_SIGNING_SECRET: ${SESSION_SIGNING_SECRET:?Set SESSION_SIGNING_SECRET in .env}
+      VAULT_MASTER_KEY: ${VAULT_MASTER_KEY:?Set VAULT_MASTER_KEY in .env}
+      NODE_ENV: development
+    ports:
+      - "127.0.0.1:18082:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [sshcloud_local_net]
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.local
+    restart: unless-stopped
+    working_dir: /workspace
+    command: pnpm --filter @sshcloud/web dev --hostname 0.0.0.0
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:18082
+      NODE_ENV: development
+    ports:
+      - "127.0.0.1:18081:3000"
+    depends_on:
+      - api
+    networks: [sshcloud_local_net]
+
+volumes:
+  sshcloud_local_pgdata:
+  sshcloud_local_redisdata:
+
+networks:
+  sshcloud_local_net:
+    driver: bridge
