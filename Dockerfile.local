@@ -1,6 +1,6 @@
 FROM node:20-alpine
 RUN apk add --no-cache openssl libc6-compat
-RUN corepack enable
+RUN corepack enable && corepack prepare pnpm@10.0.0 --activate
 WORKDIR /workspace
 COPY . .
 RUN pnpm install --no-frozen-lockfile
