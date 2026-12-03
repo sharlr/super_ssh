@@ -1,10 +1,13 @@
 import "reflect-metadata";
-import { randomBytes, createHmac, timingSafeEqual, scrypt as scryptCallback, createCipheriv } from "node:crypto";
+import { randomBytes, createHmac, createHash, timingSafeEqual, scrypt as scryptCallback, createCipheriv, createDecipheriv } from "node:crypto";
 import { promisify } from "node:util";
 import { Body, CanActivate, Controller, Delete, ExecutionContext, Get, Injectable, Module, Param, Post, Put, Req, UnauthorizedException, BadRequestException, UseGuards } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
-import { PrismaClient, MembershipRole, CredentialType } from "@prisma/client";
+import { PrismaClient, MembershipRole, CredentialType, HostKeyStatus } from "@prisma/client";
 import type { Request } from "express";
+import { WebSocketGateway, SubscribeMessage, ConnectedSocket, MessageBody, OnGatewayDisconnect } from "@nestjs/websockets";
+import { Client as SshClient, ClientChannel } from "ssh2";
+import type { Socket } from "socket.io";
 
 const scrypt = promisify(scryptCallback);
 const prisma = new PrismaClient();
@@ -30,6 +33,12 @@ function verifyToken(token: string): { sub: string; org: string; exp: number } {
   try { payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")); } catch { throw new UnauthorizedException(); }
   if (!payload.sub || !payload.org || !payload.exp || payload.exp < Math.floor(Date.now() / 1000)) throw new UnauthorizedException("Session expired");
   return payload;
+}
+function decryptSecret(identity: { ciphertext: string; nonce: string; authTag: string }) {
+  const key = Buffer.from(vaultMasterKey, "base64");
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(identity.nonce, "base64"));
+  decipher.setAuthTag(Buffer.from(identity.authTag, "base64"));
+  return Buffer.concat([decipher.update(Buffer.from(identity.ciphertext, "base64")), decipher.final()]);
 }
 function encryptSecret(value: string) {
   const key = Buffer.from(vaultMasterKey, "base64");
@@ -170,7 +179,7 @@ class AuditController {
 }
 @Controller()
 class HealthController { @Get("health") health() { return { status: "ok", service: "ssh-cloud-api" }; } }
-@Module({ controllers: [HealthController, AuthController, HostsController, IdentitiesController, AuditController], providers: [AuthGuard] })
+@Module({ controllers: [HealthController, AuthController, HostsController, HostKeysController, IdentitiesController, AuditController], providers: [AuthGuard, TerminalGateway] })
 class AppModule {}
 async function bootstrap() {
   assertRuntimeSecrets();
