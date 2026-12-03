@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { io, Socket } from "socket.io-client";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { Search, TerminalSquare, Copy, X, ChevronRight } from "lucide-react";
+import { Search, TerminalSquare, X, ChevronRight } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
 
 const API=(process.env.NEXT_PUBLIC_API_URL||"http://localhost:4000").replace(/\/$/,"");
