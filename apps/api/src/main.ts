@@ -78,7 +78,7 @@ class AuthController {
     if (!email.includes("@") || !name || !organizationName || password.length < 12) throw new BadRequestException("Provide a valid email, name, organization and password of at least 12 characters");
     if (await prisma.user.findUnique({ where: { email } })) throw new BadRequestException("An account with this email already exists");
     const slug = organizationName.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + randomBytes(3).toString("hex");
-    const user = await prisma.user.create({ data: { email, name, passwordHash: await hashPassword(password), memberships: { create: { role: MembershipRole.OWNER, organization: { create: { name: organizationName, slug } } } }, include: undefined } as never });
+    const user = await prisma.user.create({ data: { email, name, passwordHash: await hashPassword(password), memberships: { create: { role: MembershipRole.OWNER, organization: { create: { name: organizationName, slug } } } } } });
     const membership = await prisma.membership.findFirst({ where: { userId: user.id }, orderBy: { createdAt: "asc" } });
     if (!membership) throw new Error("Organization membership creation failed");
     return { token: issueToken({ sub: user.id, org: membership.organizationId }), user: { id: user.id, email: user.email, name: user.name }, organization: { id: membership.organizationId, role: membership.role } };
