@@ -1,0 +1,33 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { io, Socket } from "socket.io-client";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
+
+const API=(process.env.NEXT_PUBLIC_API_URL||"http://localhost:4000").replace(/\/$/,"");
+type Props={host:{id:string;name:string;hostname:string;port:number};token:string;onClose:()=>void};
+type PendingKey={hostId:string;keyId:string;fingerprint:string;algorithm:string};
+export default function TerminalPanel({host,token,onClose}:Props){
+ const container=useRef<HTMLDivElement>(null);const socketRef=useRef<Socket|null>(null);const [status,setStatus]=useState("Connecting…");const [error,setError]=useState("");const [pending,setPending]=useState<PendingKey|null>(null);const [trusting,setTrusting]=useState(false);
+ useEffect(()=>{
+  if(!container.current)return;
+  const term=new Terminal({cursorBlink:true,convertEol:true,fontSize:13,fontFamily:"'Cascadia Code',Consolas,monospace",theme:{background:"#080d18",foreground:"#dce7f7",cursor:"#6bb6ff",selectionBackground:"#24476b"}});
+  const fit=new FitAddon();term.loadAddon(fit);term.open(container.current);fit.fit();
+  const socket=io(API+"/terminal",{auth:{token},transports:["websocket"]});socketRef.current=socket;
+  socket.on("connect",()=>setStatus("Authenticating…"));
+  socket.on("terminal:authenticated",()=>{setStatus("Starting SSH…");socket.emit("terminal:start",{hostId:host.id});});
+  socket.on("terminal:ready",()=>{setStatus("Connected");term.focus();});
+  socket.on("terminal:data",(data:string)=>term.write(data));
+  socket.on("terminal:host-key-required",(key:PendingKey)=>{setPending(key);setStatus("Host key approval required");});
+  socket.on("terminal:error",(e:{message:string})=>{setError(e.message);setStatus("Connection error");});
+  socket.on("terminal:closed",()=>setStatus("Disconnected"));
+  socket.on("disconnect",()=>setStatus("Disconnected"));
+  const input=term.onData(data=>socket.emit("terminal:input",{data}));
+  const resize=()=>{fit.fit();socket.emit("terminal:resize",{cols:term.cols,rows:term.rows});};
+  window.addEventListener("resize",resize);
+  return()=>{input.dispose();window.removeEventListener("resize",resize);socket.emit("terminal:stop");socket.disconnect();socketRef.current=null;term.dispose();};
+ },[host.id,token]);
+ async function trustKey(){if(!pending)return;setTrusting(true);setError("");try{const res=await fetch(API+"/api/hosts/"+pending.hostId+"/host-keys/"+pending.keyId+"/trust",{method:"POST",headers:{Authorization:"Bearer "+token}});const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error(data.message||"Could not trust host key");setPending(null);setStatus("Retrying SSH connection…");socketRef.current?.emit("terminal:start",{hostId:host.id});}catch(e){setError(e instanceof Error?e.message:"Trust operation failed")}finally{setTrusting(false)}}
+ return <div className="terminal-backdrop"><section className="terminal-window"><header className="terminal-header"><div><strong>{host.name}</strong><span>{host.hostname}:{host.port} · {status}</span></div><button onClick={onClose} className="icon-button">×</button></header>{error&&<div className="terminal-error">{error}</div>}{pending&&<div className="hostkey-warning"><div><strong>Verify SSH server identity</strong><p>Fingerprint: <code>{pending.fingerprint}</code></p><small>Compare this fingerprint with a trusted value supplied by your server administrator before approving it.</small></div><button className="primary-button" disabled={trusting} onClick={trustKey}>{trusting?"Saving…":"Trust key and retry"}</button></div>}<div className="terminal-screen" ref={container}/><footer className="terminal-footer">SSH session runs on your API server. Close this window to terminate the connection.</footer></section></div>;
+}
