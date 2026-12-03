@@ -1,62 +1,86 @@
 # SSH Cloud Manager
 
-Self-hosted SSH workspace under active development. The repository contains a Next.js web client, NestJS API and isolated local development dependencies. Current working features include account registration, organization-scoped host inventory, encrypted credential identities, SSH terminal streaming and explicit host-key approval. It is still an early development build and is **not production-ready**.
+Self-hosted SSH workspace under active development. The repository contains a Next.js web client, NestJS API and Docker Desktop development setup. Current working features include account registration, organization-scoped host inventory, encrypted credential identities, SSH terminal streaming and explicit host-key approval. This is an early development build, **not production-ready**.
 
 ## Current capabilities
 
 - Organization-scoped registration and login (12+ character passwords; Node.js scrypt password hashing).
-- Organization-scoped SSH host inventory create, read, update and delete operations.
-- Credential identity storage using AES-256-GCM envelope-ready encryption. The vault master key is supplied at runtime and never stored in PostgreSQL.
+- Organization-scoped SSH host inventory create, read, update and delete.
+- Credential identities encrypted using AES-256-GCM. The vault master key is supplied at runtime and never stored in PostgreSQL.
 - SSH terminal sessions over Socket.IO WebSockets using the backend SSH2 transport.
-- Strict SSH host-key verification: unknown keys are blocked and must be explicitly verified and approved before retrying.
-- Metadata-only audit events for key operations.
-- Responsive Next.js workspace with host and credential management and xterm.js terminal UI.
+- Strict SSH host-key verification: unknown keys are blocked and require explicit fingerprint verification and approval.
+- Metadata-only audit events.
+- Responsive Next.js workspace, host and credential management, and xterm.js terminal UI.
+
+## Run locally with Docker Desktop (Windows)
+
+This setup is separate from any other Docker projects on your computer. It uses its own Compose project name, bridge network and named volumes. It does not use `container_name`, does not stop or modify other containers, and binds all published ports to loopback only.
+
+1. Install/start Docker Desktop and ensure its Linux container engine is running.
+2. Open PowerShell in this repository folder.
+3. Run:
+
+   ```powershell
+   Set-ExecutionPolicy -Scope Process Bypass
+   .\scripts\start-local.ps1
+   ```
+
+4. Open **http://localhost:18081**.
+5. API health check: **http://localhost:18082/api/health**.
+
+The launcher creates a local ignored `.env` with cryptographically generated development secrets if it does not exist. It checks the four dedicated ports before starting and stops without changing anything if one is occupied.
+
+### Local ports
+
+| Service | Local binding |
+|---|---:|
+| Web UI | 127.0.0.1:18081 |
+| API / WebSocket | 127.0.0.1:18082 |
+| PostgreSQL | 127.0.0.1:15439 |
+| Redis | 127.0.0.1:16389 |
+
+PostgreSQL and Redis are not exposed on your LAN. App containers communicate over their private Compose network.
+
+### Stop the app
+
+Run:
+
+```powershell
+.\scripts\stop-local.ps1
+```
+
+This stops and removes only this project's containers and network. Database/cache named volumes are preserved. To remove this project's data as well, use the explicit destructive command:
+
+```powershell
+docker compose -f docker-compose.local.yml -p ssh-cloud-manager-local down -v
+```
+
+Do not run the command with `-v` unless you intentionally want to erase this application's local database and Redis data.
+
+### View logs
+
+```powershell
+docker compose -f docker-compose.local.yml -p ssh-cloud-manager-local logs -f
+```
 
 ## Requirements
 
-- Node.js 20+
-- pnpm 10+
-- Docker Compose
+- Docker Desktop with Linux containers enabled.
+- Windows PowerShell 5.1 or PowerShell 7.
 
-## Local setup
+No local Node.js or pnpm installation is required for the Docker Desktop workflow.
 
-1. Copy root `.env.example` to `.env`; set a unique PostgreSQL password.
-2. Start local data services: `docker compose up -d`.
-3. Copy `apps/api/.env.example` to `apps/api/.env`. Keep its database URL aligned with the root Compose credentials. Generate `SESSION_SIGNING_SECRET` with `openssl rand -hex 32` and `VAULT_MASTER_KEY` with `openssl rand -base64 32`.
-4. Install dependencies: `pnpm install`.
-5. Generate Prisma client and create the development schema: `pnpm --filter @sshcloud/api db:generate` then `pnpm --filter @sshcloud/api exec prisma db push`.
-6. Start API and web: `pnpm dev`.
+## Security notes
 
-API listens on port 4000; web on port 3000. The API refuses to start if its signing secret or vault key is missing or invalid. The API loads `apps/api/.env` when started from its workspace directory.
-
-## API routes
-
-- `POST /api/auth/register` — { email, name, password, organizationName }
-- `POST /api/auth/login` — { email, password }
-- `GET /api/hosts`, `POST /api/hosts`, `PUT /api/hosts/:id`, `DELETE /api/hosts/:id`
-- `GET /api/hosts/:id/host-keys`
-- `POST /api/hosts/:id/host-keys/:keyId/trust`
-- `POST /api/hosts/:id/host-keys/:keyId/reject`
-- `GET /api/identities`, `POST /api/identities`, `DELETE /api/identities/:id`
-- `GET /api/audit`
-- `GET /api/health`
-- Socket.IO namespace `/terminal`: `terminal:start`, `terminal:input`, `terminal:resize`, `terminal:stop`.
-
-Authenticated HTTP routes require `Authorization: Bearer <token>`; the terminal socket uses `auth.token` during the handshake. Initial tokens expire after 12 hours and are scoped to one organization membership.
-
-## Important security limitations
-
-- The bearer-token flow is an initial development mechanism. Do not expose this build publicly until secure HttpOnly cookies, CSRF protection, MFA, refresh-token rotation, rate limiting and security review are complete.
-- Password hashing currently uses Node.js scrypt with a random salt. Apply deployment-specific work-factor review and account rate limits before production.
 - Never commit real `.env` files or production credentials.
 - Never reuse a vault master key across environments. Back up encrypted database data and vault key material separately; losing the key makes stored identities unrecoverable.
-- The terminal backend requires an encrypted identity assigned to the host. Secrets are decrypted only in API process memory for connection setup.
 - Unknown or changed SSH host keys are blocked. Compare the displayed SHA-256 fingerprint with a trusted value obtained independently from the server administrator before approving it.
-- PostgreSQL and Redis must remain private; do not expose them to the internet.
+- The bearer-token authentication flow is development-only. HttpOnly secure cookies, CSRF protection, MFA, refresh-token rotation, rate limiting and a security review are required before public exposure.
+- SSH terminal sessions originate from the API container. Make sure the machine running Docker has network access to the target SSH servers.
 
-## Deployment
+## Deployment status
 
-No deployment automation is provided. Nothing in this repository has been deployed to your VPS. The local Compose file starts only the project's PostgreSQL and Redis development services on loopback ports 5439 and 6389. Do not deploy until session hardening, tenant-isolation tests, SSH algorithm review, backup/restore, monitoring and a security review are complete.
+**Not deployed to your VPS.** These files are only for a local Docker Desktop development run. They do not configure Nginx, alter your VPS, or deploy anything remotely.
 
 ## Documentation
 
