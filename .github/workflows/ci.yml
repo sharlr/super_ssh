@@ -1,0 +1,27 @@
+name: CI
+on:
+  push:
+    branches: ["main", "feat/**"]
+  pull_request:
+    branches: ["main"]
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+      - run: pnpm install --no-frozen-lockfile
+      - name: Validate API and Prisma
+        env:
+          DATABASE_URL: postgresql://test:test@localhost:5432/test
+        run: pnpm --filter @sshcloud/api typecheck
+      - name: Validate web
+        run: pnpm --filter @sshcloud/web typecheck
+      - name: Build web
+        run: pnpm --filter @sshcloud/web build
