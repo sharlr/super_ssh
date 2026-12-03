@@ -1,0 +1,109 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MembershipRole { OWNER ADMIN OPERATOR VIEWER }
+enum CredentialType { PASSWORD PRIVATE_KEY }
+enum HostKeyStatus { PENDING TRUSTED REJECTED }
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String
+  passwordHash String
+  memberships  Membership[]
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+}
+
+model Organization {
+  id          String       @id @default(cuid())
+  name        String
+  slug        String       @unique
+  memberships Membership[]
+  hosts       Host[]
+  identities  Identity[]
+  auditEvents AuditEvent[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+model Membership {
+  id             String         @id @default(cuid())
+  userId         String
+  organizationId String
+  role           MembershipRole @default(OWNER)
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime       @default(now())
+  @@unique([userId, organizationId])
+  @@index([organizationId, role])
+}
+
+model Host {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  hostname       String
+  port           Int          @default(22)
+  username       String
+  groupName      String       @default("Ungrouped")
+  notes          String?
+  identityId     String?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  identity       Identity?    @relation(fields: [identityId], references: [id], onDelete: SetNull)
+  hostKeys       KnownHostKey[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  @@index([organizationId, groupName])
+  @@index([organizationId, hostname])
+}
+
+model Identity {
+  id             String         @id @default(cuid())
+  organizationId String
+  name           String
+  type           CredentialType
+  ciphertext     String
+  nonce          String
+  authTag        String
+  keyVersion     Int            @default(1)
+  username       String?
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  hosts          Host[]
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  @@index([organizationId])
+}
+
+model KnownHostKey {
+  id          String        @id @default(cuid())
+  hostId      String
+  algorithm   String
+  fingerprint String
+  publicKey   String
+  status      HostKeyStatus @default(PENDING)
+  host        Host          @relation(fields: [hostId], references: [id], onDelete: Cascade)
+  createdAt   DateTime      @default(now())
+  @@unique([hostId, fingerprint])
+}
+
+model AuditEvent {
+  id             String       @id @default(cuid())
+  organizationId String
+  actorUserId    String?
+  action         String
+  resourceType   String
+  resourceId     String?
+  outcome        String       @default("SUCCESS")
+  metadata       Json?
+  ipAddress      String?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now())
+  @@index([organizationId, createdAt])
+}
