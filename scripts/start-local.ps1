@@ -8,9 +8,9 @@ docker info | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Docker Desktop is not running." }
 
 if (-not (Test-Path ".env")) {
-  $password = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
+  $password = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
   $vault = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-  $signing = -join ((1..64) | ForEach-Object { "{0:x}" -f (Get-Random -Maximum 16) })
+  $signing = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
   @"
 POSTGRES_DB=sshcloud
 POSTGRES_USER=sshcloud
