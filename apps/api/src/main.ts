@@ -174,8 +174,52 @@ class IdentitiesController {
 @UseGuards(AuthGuard)
 class AuditController {
   @Get()
+  async list(@Req() req: AuthedRequest) {
+    const page = Math.max(1, Number((req.query as any).page) || 1);
+    const pageSize = 20;
+    const where = { organizationId: req.principal!.organizationId };
+    const [items, total] = await Promise.all([
+      prisma.auditEvent.findMany({ where, orderBy: { createdAt: "desc" }, skip: (page - 1) * pageSize, take: pageSize, select: { id: true, actorUserId: true, action: true, resourceType: true, resourceId: true, outcome: true, ipAddress: true, metadata: true, createdAt: true } }),
+      prisma.auditEvent.count({ where })
+    ]);
+    return { items, page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) };
+  }
+}
+
+@Controller("snippets")
+@UseGuards(AuthGuard)
+class SnippetsController {
+  @Get()
   list(@Req() req: AuthedRequest) {
-    return prisma.auditEvent.findMany({ where: { organizationId: req.principal!.organizationId }, orderBy: { createdAt: "desc" }, take: 100, select: { id: true, actorUserId: true, action: true, resourceType: true, resourceId: true, outcome: true, createdAt: true } });
+    return prisma.snippet.findMany({ where: { organizationId: req.principal!.organizationId }, orderBy: [{ category: "asc" }, { title: "asc" }] });
+  }
+  @Post()
+  async create(@Req() req: AuthedRequest, @Body() body: any) {
+    const title = String(body.title ?? "").trim();
+    const command = String(body.command ?? "").trim();
+    if (!title || !command) throw new BadRequestException("Snippet title and command are required");
+    const snippet = await prisma.snippet.create({ data: { organizationId: req.principal!.organizationId, title, command, description: String(body.description ?? "").trim(), category: String(body.category ?? "General").trim() || "General" } });
+    await prisma.auditEvent.create({ data: { organizationId: req.principal!.organizationId, actorUserId: req.principal!.userId, action: "SNIPPET_CREATE", resourceType: "Snippet", resourceId: snippet.id } });
+    return snippet;
+  }
+  @Put(":id")
+  async update(@Req() req: AuthedRequest, @Param("id") id: string, @Body() body: any) {
+    const current = await prisma.snippet.findFirst({ where: { id, organizationId: req.principal!.organizationId } });
+    if (!current) throw new BadRequestException("Snippet not found");
+    const data: any = {};
+    for (const key of ["title", "description", "category", "command"]) if (body[key] !== undefined) data[key] = String(body[key]).trim();
+    if (data.title !== undefined && !data.title) throw new BadRequestException("Snippet title is required");
+    if (data.command !== undefined && !data.command) throw new BadRequestException("Snippet command is required");
+    const snippet = await prisma.snippet.update({ where: { id }, data });
+    await prisma.auditEvent.create({ data: { organizationId: req.principal!.organizationId, actorUserId: req.principal!.userId, action: "SNIPPET_UPDATE", resourceType: "Snippet", resourceId: id } });
+    return snippet;
+  }
+  @Delete(":id")
+  async remove(@Req() req: AuthedRequest, @Param("id") id: string) {
+    const result = await prisma.snippet.deleteMany({ where: { id, organizationId: req.principal!.organizationId } });
+    if (!result.count) throw new BadRequestException("Snippet not found");
+    await prisma.auditEvent.create({ data: { organizationId: req.principal!.organizationId, actorUserId: req.principal!.userId, action: "SNIPPET_DELETE", resourceType: "Snippet", resourceId: id } });
+    return { deleted: true };
   }
 }
 
@@ -285,7 +329,7 @@ class TerminalGateway implements OnGatewayDisconnect {
 
 @Controller()
 class HealthController { @Get("health") health() { return { status: "ok", service: "ssh-cloud-api" }; } }
-@Module({ controllers: [HealthController, AuthController, HostsController, HostKeysController, IdentitiesController, AuditController], providers: [AuthGuard, TerminalGateway] })
+@Module({ controllers: [HealthController, AuthController, HostsController, HostKeysController, IdentitiesController, AuditController, SnippetsController], providers: [AuthGuard, TerminalGateway] })
 class AppModule {}
 async function bootstrap() {
   assertRuntimeSecrets();
