@@ -1,3 +1,4 @@
+import "dotenv/config";
 import "reflect-metadata";
 import { randomBytes, createHmac, createHash, timingSafeEqual, scrypt as scryptCallback, createCipheriv, createDecipheriv } from "node:crypto";
 import { promisify } from "node:util";
