@@ -7,9 +7,21 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-enum MembershipRole {\n  OWNER\n  ADMIN\n  OPERATOR\n  VIEWER\n}
-enum CredentialType {\n  PASSWORD\n  PRIVATE_KEY\n}
-enum HostKeyStatus {\n  PENDING\n  TRUSTED\n  REJECTED\n}
+enum MembershipRole {
+  OWNER
+  ADMIN
+  OPERATOR
+  VIEWER
+}
+enum CredentialType {
+  PASSWORD
+  PRIVATE_KEY
+}
+enum HostKeyStatus {
+  PENDING
+  TRUSTED
+  REJECTED
+}
 
 model User {
   id           String       @id @default(cuid())
