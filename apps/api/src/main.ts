@@ -5,14 +5,9 @@ import { NestFactory } from "@nestjs/core";
 @Controller()
 class HealthController {
   @Get("/health")
-  health() {
-    return { status: "ok", service: "ssh-cloud-api", stage: "foundation" };
-  }
-
-  @Get("/api/v1")
-  info() {
-    return { name: "SSH Cloud Manager API", version: "0.1.0", status: "foundation" };
-  }
+  health() { return { status: "ok", service: "ssh-cloud-api", stage: "foundation" }; }
+  @Get("/v1")
+  info() { return { name: "SSH Cloud Manager API", version: "0.1.0", status: "foundation" }; }
 }
 
 @Module({ controllers: [HealthController] })
