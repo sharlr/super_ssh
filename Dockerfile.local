@@ -1,0 +1,8 @@
+FROM node:20-alpine
+RUN apk add --no-cache openssl libc6-compat
+RUN corepack enable
+WORKDIR /workspace
+COPY . .
+RUN pnpm install --no-frozen-lockfile
+ENV NEXT_TELEMETRY_DISABLED=1
+EXPOSE 3000 4000
