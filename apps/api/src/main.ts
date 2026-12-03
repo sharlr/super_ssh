@@ -177,6 +177,111 @@ class AuditController {
     return prisma.auditEvent.findMany({ where: { organizationId: req.principal!.organizationId }, orderBy: { createdAt: "desc" }, take: 100, select: { id: true, actorUserId: true, action: true, resourceType: true, resourceId: true, outcome: true, createdAt: true } });
   }
 }
+
+@Controller("hosts")
+@UseGuards(AuthGuard)
+class HostKeysController {
+  @Get(":id/host-keys")
+  async list(@Req() req: AuthedRequest, @Param("id") id: string) {
+    const host = await prisma.host.findFirst({ where: { id, organizationId: req.principal!.organizationId } });
+    if (!host) throw new BadRequestException("Host not found");
+    return prisma.knownHostKey.findMany({ where: { hostId: id }, select: { id: true, algorithm: true, fingerprint: true, status: true, createdAt: true } });
+  }
+  @Post(":id/host-keys/:keyId/trust")
+  async trust(@Req() req: AuthedRequest, @Param("id") id: string, @Param("keyId") keyId: string) {
+    const key = await prisma.knownHostKey.findFirst({ where: { id: keyId, hostId: id, host: { organizationId: req.principal!.organizationId } } });
+    if (!key) throw new BadRequestException("Pending host key not found");
+    await prisma.knownHostKey.update({ where: { id: keyId }, data: { status: HostKeyStatus.TRUSTED } });
+    await prisma.auditEvent.create({ data: { organizationId: req.principal!.organizationId, actorUserId: req.principal!.userId, action: "HOST_KEY_TRUST", resourceType: "KnownHostKey", resourceId: keyId } });
+    return { trusted: true, fingerprint: key.fingerprint };
+  }
+  @Post(":id/host-keys/:keyId/reject")
+  async reject(@Req() req: AuthedRequest, @Param("id") id: string, @Param("keyId") keyId: string) {
+    const key = await prisma.knownHostKey.findFirst({ where: { id: keyId, hostId: id, host: { organizationId: req.principal!.organizationId } } });
+    if (!key) throw new BadRequestException("Host key not found");
+    await prisma.knownHostKey.update({ where: { id: keyId }, data: { status: HostKeyStatus.REJECTED } });
+    return { rejected: true };
+  }
+}
+
+type ActiveTerminal = { ssh: SshClient; stream?: ClientChannel };
+@WebSocketGateway({ namespace: "/terminal", cors: { origin: (process.env.WEB_ORIGIN ?? "http://localhost:3000").split(",") } })
+class TerminalGateway implements OnGatewayDisconnect {
+  private sessions = new Map<string, ActiveTerminal>();
+  async handleConnection(socket: Socket) {
+    try {
+      const payload = verifyToken(String(socket.handshake.auth?.token ?? ""));
+      const membership = await prisma.membership.findUnique({ where: { userId_organizationId: { userId: payload.sub, organizationId: payload.org } } });
+      if (!membership) throw new UnauthorizedException();
+      socket.data.principal = { userId: payload.sub, organizationId: payload.org, role: membership.role } as Principal;
+      socket.emit("terminal:authenticated");
+    } catch {
+      socket.emit("terminal:error", { message: "Authentication required" });
+      socket.disconnect(true);
+    }
+  }
+  @SubscribeMessage("terminal:start")
+  async start(@ConnectedSocket() socket: Socket, @MessageBody() payload: { hostId: string }) {
+    const principal = socket.data.principal as Principal | undefined;
+    if (!principal) { socket.emit("terminal:error", { message: "Not authenticated" }); return; }
+    if (!payload?.hostId) { socket.emit("terminal:error", { message: "Host is required" }); return; }
+    this.stop(socket.id);
+    const host = await prisma.host.findFirst({ where: { id: payload.hostId, organizationId: principal.organizationId }, include: { identity: true } });
+    if (!host) { socket.emit("terminal:error", { message: "Host not found" }); return; }
+    if (!host.identity) { socket.emit("terminal:error", { message: "Assign an encrypted credential identity to this host first" }); return; }
+    const secret = decryptSecret(host.identity);
+    const ssh = new SshClient();
+    this.sessions.set(socket.id, { ssh });
+    ssh.on("ready", () => {
+      ssh.shell({ term: "xterm-256color", cols: 120, rows: 32 }, (error, stream) => {
+        if (error) { socket.emit("terminal:error", { message: error.message }); this.stop(socket.id); return; }
+        const active = this.sessions.get(socket.id);
+        if (!active) { stream.close(); return; }
+        active.stream = stream;
+        socket.emit("terminal:ready", { host: host.name });
+        stream.on("data", (chunk: Buffer) => socket.emit("terminal:data", chunk.toString("utf8")));
+        stream.on("close", () => { socket.emit("terminal:closed"); this.stop(socket.id); });
+        stream.stderr.on("data", (chunk: Buffer) => socket.emit("terminal:data", chunk.toString("utf8")));
+      });
+    });
+    ssh.on("error", (error: Error) => { socket.emit("terminal:error", { message: error.message }); this.stop(socket.id); });
+    ssh.on("close", () => this.stop(socket.id));
+    const hostVerifier = (key: Buffer, callback: (verified: boolean) => void) => {
+      void (async () => {
+        const fingerprint = createHash("sha256").update(key).digest("base64").replace(/=+$/, "");
+        const existing = await prisma.knownHostKey.findUnique({ where: { hostId_fingerprint: { hostId: host.id, fingerprint } } });
+        if (existing?.status === HostKeyStatus.TRUSTED) { callback(true); return; }
+        const pending = existing ?? await prisma.knownHostKey.create({ data: { hostId: host.id, algorithm: "ssh-host-key", fingerprint, publicKey: key.toString("base64"), status: HostKeyStatus.PENDING } });
+        socket.emit("terminal:host-key-required", { hostId: host.id, keyId: pending.id, fingerprint: "SHA256:" + fingerprint, algorithm: pending.algorithm });
+        callback(false);
+      })().catch((error: Error) => { socket.emit("terminal:error", { message: "Host key verification failed: " + error.message }); callback(false); });
+    };
+    const config: any = { host: host.hostname, port: host.port, username: host.username, readyTimeout: 15000, keepaliveInterval: 10000, hostVerifier };
+    if (host.identity.type === CredentialType.PRIVATE_KEY) config.privateKey = secret;
+    else config.password = secret.toString("utf8");
+    ssh.connect(config);
+    await prisma.auditEvent.create({ data: { organizationId: principal.organizationId, actorUserId: principal.userId, action: "SSH_CONNECT_ATTEMPT", resourceType: "Host", resourceId: host.id } });
+  }
+  @SubscribeMessage("terminal:input")
+  input(@ConnectedSocket() socket: Socket, @MessageBody() payload: { data: string }) { this.sessions.get(socket.id)?.stream?.write(String(payload?.data ?? "")); }
+  @SubscribeMessage("terminal:resize")
+  resize(@ConnectedSocket() socket: Socket, @MessageBody() payload: { cols: number; rows: number }) {
+    const cols = Math.max(20, Math.min(500, Number(payload?.cols) || 120));
+    const rows = Math.max(5, Math.min(200, Number(payload?.rows) || 32));
+    this.sessions.get(socket.id)?.stream?.setWindow(rows, cols, 0, 0);
+  }
+  @SubscribeMessage("terminal:stop")
+  stopRequest(@ConnectedSocket() socket: Socket) { this.stop(socket.id); }
+  handleDisconnect(socket: Socket) { this.stop(socket.id); }
+  private stop(id: string) {
+    const active = this.sessions.get(id);
+    if (!active) return;
+    this.sessions.delete(id);
+    try { active.stream?.close(); } catch { /* already closed */ }
+    try { active.ssh.end(); } catch { /* already closed */ }
+  }
+}
+
 @Controller()
 class HealthController { @Get("health") health() { return { status: "ok", service: "ssh-cloud-api" }; } }
 @Module({ controllers: [HealthController, AuthController, HostsController, HostKeysController, IdentitiesController, AuditController], providers: [AuthGuard, TerminalGateway] })
