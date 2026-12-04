@@ -18,7 +18,7 @@ type Props={host:{id:string;name:string;hostname:string;port:number};token:strin
 type PendingKey={hostId:string;keyId:string;fingerprint:string;algorithm:string};
 type Snippet={id:string;title:string;description:string;command:string;category:string};
 export default function TerminalPanel({host,token,onClose}:Props){
- const container=useRef<HTMLDivElement>(null);const socketRef=useRef<Socket|null>(null);const terminalRef=useRef<Terminal|null>(null);
+ const container=useRef<HTMLDivElement>(null);const socketRef=useRef<Socket|null>(null);const terminalRef=useRef<Terminal|null>(null);const fitRef=useRef<FitAddon|null>(null);
  const [status,setStatus]=useState("Connecting…");const [error,setError]=useState("");const [pending,setPending]=useState<PendingKey|null>(null);const [trusting,setTrusting]=useState(false);
  const [fontSize,setFontSize]=useState(14);const [terminalTheme,setTerminalTheme]=useState("midnight");
  const [snippetSearch,setSnippetSearch]=useState("");const [category,setCategory]=useState("All");const [snippets,setSnippets]=useState<Snippet[]>([]);const [snippetMessage,setSnippetMessage]=useState("Loading your saved snippets…");
@@ -29,7 +29,7 @@ export default function TerminalPanel({host,token,onClose}:Props){
   if(!container.current)return;
   const term=new Terminal({cursorBlink:true,convertEol:true,fontSize:13,fontFamily:"'Cascadia Code',Consolas,monospace",theme:terminalThemes[terminalTheme]||terminalThemes.midnight});
   terminalRef.current=term;
-  const fit=new FitAddon();term.loadAddon(fit);term.open(container.current);fit.fit();
+  const fit=new FitAddon();fitRef.current=fit;term.loadAddon(fit);term.open(container.current);requestAnimationFrame(()=>{try{fit.fit()}catch{}});
   const socket=io(API+"/terminal",{auth:{token},transports:["websocket"]});socketRef.current=socket;
   socket.on("connect",()=>setStatus("Authenticating…"));
   socket.on("terminal:authenticated",()=>{setStatus("Starting SSH…");socket.emit("terminal:start",{hostId:host.id});});
@@ -40,14 +40,15 @@ export default function TerminalPanel({host,token,onClose}:Props){
   socket.on("terminal:closed",()=>setStatus("Disconnected"));
   socket.on("disconnect",()=>setStatus("Disconnected"));
   const input=term.onData(data=>socket.emit("terminal:input",{data}));
-  const resize=()=>{fit.fit();socket.emit("terminal:resize",{cols:term.cols,rows:term.rows});};
+  const resize=()=>{try{fit.fit();socket.emit("terminal:resize",{cols:term.cols,rows:term.rows});}catch{}};
+  const observer=new ResizeObserver(resize);if(container.current)observer.observe(container.current);
   window.addEventListener("resize",resize);
-  return()=>{input.dispose();window.removeEventListener("resize",resize);socket.emit("terminal:stop");socket.disconnect();socketRef.current=null;terminalRef.current=null;term.dispose();};
+  return()=>{input.dispose();observer.disconnect();window.removeEventListener("resize",resize);socket.emit("terminal:stop");socket.disconnect();socketRef.current=null;terminalRef.current=null;fitRef.current=null;term.dispose();};
  },[host.id,token]);
  useEffect(()=>{try{const savedSize=Number(localStorage.getItem("ssh-terminal-font-size"));if(savedSize>=10&&savedSize<=28)setFontSize(savedSize);const savedTheme=localStorage.getItem("ssh-terminal-theme");if(savedTheme&&terminalThemes[savedTheme])setTerminalTheme(savedTheme)}catch{}},[]);
- useEffect(()=>{if(terminalRef.current){terminalRef.current.options.fontSize=fontSize;terminalRef.current.options.theme=terminalThemes[terminalTheme]||terminalThemes.midnight;}try{localStorage.setItem("ssh-terminal-font-size",String(fontSize));localStorage.setItem("ssh-terminal-theme",terminalTheme)}catch{}},[fontSize,terminalTheme]);
- function insertSnippet(command:string){socketRef.current?.emit("terminal:input",{data:command});terminalRef.current?.focus();setSnippetMessage("Command pasted at the terminal prompt. Press Enter to execute.");}
- function runSnippet(command:string){socketRef.current?.emit("terminal:input",{data:command+"\r"});terminalRef.current?.focus();setSnippetMessage("Command sent to the remote shell.");}
+ useEffect(()=>{if(terminalRef.current){terminalRef.current.options.fontSize=fontSize;terminalRef.current.options.theme=terminalThemes[terminalTheme]||terminalThemes.midnight;requestAnimationFrame(()=>{try{fitRef.current?.fit();if(terminalRef.current)socketRef.current?.emit("terminal:resize",{cols:terminalRef.current.cols,rows:terminalRef.current.rows});}catch{}});}try{localStorage.setItem("ssh-terminal-font-size",String(fontSize));localStorage.setItem("ssh-terminal-theme",terminalTheme)}catch{}},[fontSize,terminalTheme]);
+ function insertSnippet(command:string){socketRef.current?.emit("terminal:input",{data:command});terminalRef.current?.focus();setSnippetMessage("Pasted into the terminal. Press Enter to execute.");}
+ function runSnippet(command:string){socketRef.current?.emit("terminal:input",{data:command+"\r"});terminalRef.current?.focus();setSnippetMessage("Command executed in the remote shell.");}
  async function trustKey(){if(!pending)return;setTrusting(true);setError("");try{const res=await fetch(API+"/api/hosts/"+pending.hostId+"/host-keys/"+pending.keyId+"/trust",{method:"POST",headers:{Authorization:"Bearer "+token}});const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error(data.message||"Could not trust host key");setPending(null);setStatus("Retrying SSH connection…");socketRef.current?.emit("terminal:start",{hostId:host.id});}catch(e){setError(e instanceof Error?e.message:"Trust operation failed")}finally{setTrusting(false)}}
  return <div className="terminal-backdrop"><section className="terminal-window"><header className="terminal-header"><div><strong>{host.name}</strong><span>{host.hostname}:{host.port} · {status}</span></div><button onClick={onClose} className="icon-button" aria-label="Close terminal"><X size={18}/></button></header>
  {error&&<div className="terminal-error">{error}</div>}
