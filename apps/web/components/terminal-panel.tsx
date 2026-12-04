@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { io, Socket } from "socket.io-client";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { Search, TerminalSquare, X, ChevronRight } from "lucide-react";
+import { Search, TerminalSquare, X } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
 
 const terminalThemes:Record<string,any>={midnight:{background:"#080d18",foreground:"#dce7f7",cursor:"#6bb6ff",selectionBackground:"#24476b"},classic:{background:"#050805",foreground:"#4ade80",cursor:"#86efac",selectionBackground:"#14532d"},light:{background:"#f7f9fc",foreground:"#172033",cursor:"#2563eb",selectionBackground:"#bfdbfe"},amber:{background:"#100d05",foreground:"#fbbf24",cursor:"#fde68a",selectionBackground:"#78350f"},solarized:{background:"#002b36",foreground:"#839496",cursor:"#2aa198",selectionBackground:"#586e75"}};
@@ -38,7 +38,7 @@ export default function TerminalPanel({host,token,onClose}:Props){
   window.addEventListener("resize",resize);
   return()=>{input.dispose();window.removeEventListener("resize",resize);socket.emit("terminal:stop");socket.disconnect();socketRef.current=null;terminalRef.current=null;term.dispose();};
  },[host.id,token]);
- useEffect(()=>{if(terminalRef.current)terminalRef.current.options.fontSize=fontSize;try{localStorage.setItem("ssh-terminal-font-size",String(fontSize));localStorage.setItem("ssh-terminal-theme",terminalTheme)}catch{}},[fontSize,terminalTheme]);
+ useEffect(()=>{if(terminalRef.current){terminalRef.current.options.fontSize=fontSize;terminalRef.current.options.theme=terminalThemes[terminalTheme]||terminalThemes.midnight;}try{localStorage.setItem("ssh-terminal-font-size",String(fontSize));localStorage.setItem("ssh-terminal-theme",terminalTheme)}catch{}},[fontSize,terminalTheme]);
  useEffect(()=>{try{const savedSize=Number(localStorage.getItem("ssh-terminal-font-size"));if(savedSize>=10&&savedSize<=28)setFontSize(savedSize);const savedTheme=localStorage.getItem("ssh-terminal-theme");if(savedTheme&&terminalThemes[savedTheme])setTerminalTheme(savedTheme)}catch{}},[]);
  function insertSnippet(command:string){socketRef.current?.emit("terminal:input",{data:command});terminalRef.current?.focus();setSnippetMessage("Command pasted at the terminal prompt. Press Enter to execute.");}
  function runSnippet(command:string){socketRef.current?.emit("terminal:input",{data:command+"\\r"});terminalRef.current?.focus();setSnippetMessage("Command sent to the remote shell.");}
