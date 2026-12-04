@@ -1,6 +1,7 @@
 "use client";
 import { FormEvent, useEffect, useRef, useState } from "react";
-import TerminalPanel from "../components/terminal-panel";
+import dynamic from "next/dynamic";
+const TerminalPanel=dynamic(()=>import("../components/terminal-panel"),{ssr:false});
 type Host={id:string;name:string;hostname:string;port:number;username:string;groupName:string;identityId?:string|null};
 type Identity={id:string;name:string;type:string;username?:string|null};
 type Snippet={id:string;title:string;description:string;category:string;command:string};
