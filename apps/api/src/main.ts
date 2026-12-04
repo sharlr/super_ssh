@@ -173,6 +173,14 @@ class IdentitiesController {
 @Controller("audit")
 @UseGuards(AuthGuard)
 class AuditController {
+  @Get("export")
+  async export(@Req() req: AuthedRequest) {
+    const from = (req.query as any).from ? new Date(String((req.query as any).from) + "T00:00:00.000Z") : new Date(0);
+    const to = (req.query as any).to ? new Date(String((req.query as any).to) + "T23:59:59.999Z") : new Date();
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) throw new BadRequestException("Invalid history date range");
+    const items = await prisma.auditEvent.findMany({ where: { organizationId: req.principal!.organizationId, createdAt: { gte: from, lte: to } }, orderBy: { createdAt: "desc" }, select: { id: true, actorUserId: true, action: true, resourceType: true, resourceId: true, outcome: true, ipAddress: true, metadata: true, createdAt: true } });
+    return { from: from.toISOString(), to: to.toISOString(), items };
+  }
   @Get()
   async list(@Req() req: AuthedRequest) {
     const page = Math.max(1, Number((req.query as any).page) || 1);
@@ -329,7 +337,45 @@ class TerminalGateway implements OnGatewayDisconnect {
 
 @Controller()
 class HealthController { @Get("health") health() { return { status: "ok", service: "ssh-cloud-api" }; } }
-@Module({ controllers: [HealthController, AuthController, HostsController, HostKeysController, IdentitiesController, AuditController, SnippetsController], providers: [AuthGuard, TerminalGateway] })
+
+@Controller("backup")
+@UseGuards(AuthGuard)
+class BackupController {
+  @Get("export")
+  async export(@Req() req: AuthedRequest) {
+    const organizationId = req.principal!.organizationId;
+    const [hosts, identities, snippets] = await Promise.all([
+      prisma.host.findMany({ where: { organizationId }, select: { name: true, hostname: true, port: true, username: true, groupName: true, notes: true, identityId: true } }),
+      prisma.identity.findMany({ where: { organizationId }, select: { id: true, name: true, type: true, username: true, ciphertext: true, nonce: true, authTag: true, keyVersion: true } }),
+      prisma.snippet.findMany({ where: { organizationId }, select: { title: true, description: true, category: true, command: true } })
+    ]);
+    return { format: "ssh-cloud-manager-backup", version: 1, exportedAt: new Date().toISOString(), credentialsEncryption: "AES-256-GCM; requires the same VAULT_MASTER_KEY to restore", hosts, identities, snippets };
+  }
+  @Post("import")
+  async import(@Req() req: AuthedRequest, @Body() body: any) {
+    if (body?.format !== "ssh-cloud-manager-backup" || body?.version !== 1) throw new BadRequestException("Unsupported backup file");
+    const organizationId = req.principal!.organizationId;
+    const identityMap = new Map<string, string>();
+    for (const i of Array.isArray(body.identities) ? body.identities : []) {
+      if (!i.name || !i.ciphertext || !i.nonce || !i.authTag || !i.type) continue;
+      const created = await prisma.identity.create({ data: { organizationId, name: String(i.name), type: i.type === "PRIVATE_KEY" ? CredentialType.PRIVATE_KEY : CredentialType.PASSWORD, username: i.username ? String(i.username) : null, ciphertext: String(i.ciphertext), nonce: String(i.nonce), authTag: String(i.authTag), keyVersion: Number(i.keyVersion) || 1 } });
+      identityMap.set(String(i.id), created.id);
+    }
+    for (const h of Array.isArray(body.hosts) ? body.hosts : []) {
+      const port = Number(h.port ?? 22);
+      if (!h.name || !h.hostname || !h.username || !Number.isInteger(port) || port < 1 || port > 65535) continue;
+      await prisma.host.create({ data: { organizationId, name: String(h.name), hostname: String(h.hostname), username: String(h.username), port, groupName: String(h.groupName ?? "Ungrouped"), notes: h.notes ? String(h.notes) : null, identityId: h.identityId ? identityMap.get(String(h.identityId)) ?? null : null } });
+    }
+    for (const s of Array.isArray(body.snippets) ? body.snippets : []) {
+      if (!s.title || !s.command) continue;
+      await prisma.snippet.create({ data: { organizationId, title: String(s.title), description: String(s.description ?? ""), category: String(s.category ?? "General"), command: String(s.command) } });
+    }
+    await prisma.auditEvent.create({ data: { organizationId, actorUserId: req.principal!.userId, action: "BACKUP_IMPORT", resourceType: "Backup", outcome: "SUCCESS" } });
+    return { imported: { hosts: Array.isArray(body.hosts) ? body.hosts.length : 0, identities: identityMap.size, snippets: Array.isArray(body.snippets) ? body.snippets.length : 0 } };
+  }
+}
+
+@Module({ controllers: [HealthController, AuthController, HostsController, HostKeysController, IdentitiesController, AuditController, SnippetsController, BackupController], providers: [AuthGuard, TerminalGateway] })
 class AppModule {}
 async function bootstrap() {
   assertRuntimeSecrets();
