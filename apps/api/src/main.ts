@@ -358,6 +358,7 @@ class BackupController {
     const identityMap = new Map<string, string>();
     for (const i of Array.isArray(body.identities) ? body.identities : []) {
       if (!i.name || !i.ciphertext || !i.nonce || !i.authTag || !i.type) continue;
+      try { decryptSecret({ ciphertext: String(i.ciphertext), nonce: String(i.nonce), authTag: String(i.authTag) }); } catch { throw new BadRequestException("Credentials in this backup cannot be decrypted with this server VAULT_MASTER_KEY. Restore using the original vault key."); }
       const created = await prisma.identity.create({ data: { organizationId, name: String(i.name), type: i.type === "PRIVATE_KEY" ? CredentialType.PRIVATE_KEY : CredentialType.PASSWORD, username: i.username ? String(i.username) : null, ciphertext: String(i.ciphertext), nonce: String(i.nonce), authTag: String(i.authTag), keyVersion: Number(i.keyVersion) || 1 } });
       identityMap.set(String(i.id), created.id);
     }
